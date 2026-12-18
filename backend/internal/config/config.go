@@ -23,12 +23,12 @@ func LoadConfig() {
 	viper.SetConfigType("env")
 
 	// Add /etc/ path
-	viper.AddConfigPath("/etc/api-guess-the-prompt/")
+	viper.AddConfigPath("/etc/Guess-the-Prompt/")
 
 	// Add ~/.config/ path
 	home, err := os.UserHomeDir()
 	if err == nil {
-		viper.AddConfigPath(filepath.Join(home, ".config", "guess-the-prompt"))
+		viper.AddConfigPath(filepath.Join(home, ".config", "Guess-the-Prompt"))
 	}
 
 	// Also look in current directory for development convenience

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"guessapi/internal/db"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 )
 
 type PuzzleHandler struct {
@@ -195,25 +197,24 @@ func (h *PuzzleHandler) GuessPuzzle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var username string
-	err = h.DB.Pool.QueryRow(r.Context(), "SELECT username FROM users WHERE id = $1", userID).Scan(&username)
-	if err != nil {
-		http.Error(w, "User identity corrupted", http.StatusUnauthorized)
-		return
-	}
-
 	reqWords := strings.Fields(req.Words)
 	cost := len(reqWords)
 
-	// Deduct cost from user
-	_, err = h.DB.Pool.Exec(r.Context(), "UPDATE users SET guess_coins = guess_coins - $1 WHERE id = $2", cost, userID)
+	// Deduct the cost and return the username in a single round trip.
+	var username string
+	err = h.DB.Pool.QueryRow(r.Context(), "UPDATE users SET guess_coins = guess_coins - $1 WHERE id = $2 RETURNING username", cost, userID).Scan(&username)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.Error(w, "User identity corrupted", http.StatusUnauthorized)
+			return
+		}
 		http.Error(w, "Failed to deduct coins", http.StatusInternalServerError)
 		return
 	}
 
-	// Add guess cost to the puzzle's prize pool
-	_, err = h.DB.Pool.Exec(r.Context(), "UPDATE puzzles SET prize_pool = prize_pool + $1 WHERE id = $2", cost, puzzleID)
+	// Add the guess cost to the prize pool and return the new total in a single round trip.
+	var newPrizePool int
+	err = h.DB.Pool.QueryRow(r.Context(), "UPDATE puzzles SET prize_pool = prize_pool + $1 WHERE id = $2 RETURNING prize_pool", cost, puzzleID).Scan(&newPrizePool)
 	if err != nil {
 		http.Error(w, "Failed to update prize pool", http.StatusInternalServerError)
 		return
@@ -243,9 +244,6 @@ func (h *PuzzleHandler) GuessPuzzle(w http.ResponseWriter, r *http.Request) {
 	success := len(secretMap) == 0 && matches == len(secretWords)
 
 	_, _ = h.DB.Pool.Exec(r.Context(), "INSERT INTO puzzle_guesses (puzzle_id, user_string, guessed_words, matches, cost) VALUES ($1, $2, $3, $4, $5)", puzzleID, username, req.Words, matches, cost)
-
-	var newPrizePool int
-	h.DB.Pool.QueryRow(r.Context(), "SELECT prize_pool FROM puzzles WHERE id = $1", puzzleID).Scan(&newPrizePool)
 
 	GlobalHub.Broadcast(WSMessage{
 		Type:     "prize_update",
